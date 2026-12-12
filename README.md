@@ -5,8 +5,91 @@ CurseForge Modpack パッチャー CLI ツール。
 
 ## ビルド
 
+### Go
+
 ```bash
 go build -o cfpatch ./cmd/cfpatch
+```
+
+### Nix (Flakes)
+
+```bash
+# ビルド（./result/bin/cfpatch に出力、テストも自動実行）
+nix build
+
+# ビルドしてそのまま実行
+nix run . -- --help
+
+# GitHub から直接実行
+nix run github:erialsan/Modpack-patcher -- --help
+
+# 開発用シェル（Go 環境入り）
+nix develop
+```
+
+## NixOS へのインストール
+
+### Flake ベースの NixOS (`configuration.nix`)
+
+1. NixOS 側の `flake.nix` の `inputs` に追加します。
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    cfpatch = {
+      url = "github:erialsan/Modpack-patcher";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, ... }@inputs: {
+    nixosConfigurations.<hostname> = nixpkgs.lib.nixosSystem {
+      specialArgs = { inherit inputs; };
+      modules = [ ./configuration.nix ];
+    };
+  };
+}
+```
+
+2. `configuration.nix` の `environment.systemPackages` に追加します。
+
+```nix
+{ pkgs, inputs, ... }:
+{
+  environment.systemPackages = [
+    inputs.cfpatch.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+（overlay を使う場合は `nixpkgs.overlays = [ inputs.cfpatch.overlays.default ];` を設定して `pkgs.cfpatch` を指定できます）
+
+3. 設定を反映します。
+
+```bash
+sudo nixos-rebuild switch --flake .#<hostname>
+```
+
+### Home Manager (Flake)
+
+```nix
+{ pkgs, inputs, ... }:
+{
+  home.packages = [
+    inputs.cfpatch.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+### `nix profile` で単発インストール
+
+```bash
+# ローカルリポジトリから
+nix profile install .
+
+# GitHub から
+nix profile install github:erialsan/Modpack-patcher
 ```
 
 ## 使い方
