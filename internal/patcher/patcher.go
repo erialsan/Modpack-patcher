@@ -510,22 +510,30 @@ func matchesAnyPattern(filename string, patterns []string) bool {
 	return false
 }
 
+// ManifestFileEntry represents a CurseForge file entry in manifest.json.
+type ManifestFileEntry struct {
+	ProjectID int64
+	FileID    int64
+	Required  bool
+}
+
 // InspectResult holds summary metadata for a CurseForge modpack zip.
 type InspectResult struct {
-	Name           string
-	Version        string
-	Author         string
-	MCVersion      string
-	ModLoaders     []string
-	JavaVersion    any
-	RecommendedRAM any
-	Patches        []string
-	OverridesDir   string
-	ManifestFiles  int
-	OverrideMods   []string
-	OverridePatches []string
-	OverrideLibs   []string
-	TotalEntries   int
+	Name                string
+	Version             string
+	Author              string
+	MCVersion           string
+	ModLoaders          []string
+	JavaVersion         any
+	RecommendedRAM      any
+	Patches             []string
+	OverridesDir        string
+	ManifestFiles       int
+	ManifestFileEntries []ManifestFileEntry
+	OverrideMods        []string
+	OverridePatches     []string
+	OverrideLibs        []string
+	TotalEntries        int
 }
 
 // Inspect reads a CurseForge modpack zip and summarizes its manifest and overrides.
@@ -574,6 +582,20 @@ func Inspect(zipPath string) (*InspectResult, error) {
 	}
 	if files, ok := m["files"].([]any); ok {
 		res.ManifestFiles = len(files)
+		for _, entry := range files {
+			fm, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			pid, _ := toInt64(fm["projectID"])
+			fid, _ := toInt64(fm["fileID"])
+			req, _ := fm["required"].(bool)
+			res.ManifestFileEntries = append(res.ManifestFileEntries, ManifestFileEntry{
+				ProjectID: pid,
+				FileID:    fid,
+				Required:  req,
+			})
+		}
 	}
 	if mc, ok := m["minecraft"].(map[string]any); ok {
 		if s, ok := mc["version"].(string); ok {

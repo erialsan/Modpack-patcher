@@ -1,5 +1,5 @@
 {
-  description = "CurseForge modpack patcher CLI (lwjgl3ify & GitHub mods)";
+  description = "CurseForge modpack patcher CLI & Fyne GUI (lwjgl3ify & GitHub mods)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -17,16 +17,66 @@
       forAllSystems =
         f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
+      fyneLinuxDeps =
+        pkgs:
+        with pkgs;
+        [
+          libGL
+          libGLU
+          libx11
+          libxcursor
+          libxrandr
+          libxinerama
+          libxi
+          libxxf86vm
+          wayland
+          libxkbcommon
+        ];
+
       mkCfpatch =
         pkgs:
+        let
+          isLinux = pkgs.stdenv.hostPlatform.isLinux;
+          linuxDeps = pkgs.lib.optionals isLinux (fyneLinuxDeps pkgs);
+        in
         pkgs.buildGoModule {
           pname = "cfpatch";
-          version = "0.1.0";
+          version = "0.2.0";
           src = pkgs.lib.cleanSource ./.;
-          vendorHash = null;
+          vendorHash = "sha256-Y4JIMb0zwQEbf0HejtLJQwk1OtOJDHayg3DJ/d93P8s=";
+
+          env.CGO_ENABLED = 1;
+
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.makeWrapper
+          ] ++ pkgs.lib.optionals isLinux [
+            pkgs.copyDesktopItems
+          ];
+
+          buildInputs = linuxDeps;
+
+          desktopItems = pkgs.lib.optionals isLinux [
+            (pkgs.makeDesktopItem {
+              name = "cfpatch";
+              desktopName = "cfpatch";
+              genericName = "CurseForge Modpack Patcher";
+              comment = "CurseForge Modpack パッチャー (lwjgl3ify & GitHub Mods)";
+              exec = "cfpatch";
+              terminal = false;
+              categories = [ "Utility" ];
+            })
+          ];
+
+          postInstall = ''
+            wrapProgram "$out/bin/cfpatch" \
+              --set-default CFPATCH_FONT "${pkgs.ipafont}/share/fonts/truetype/ipagp.ttf" \
+              --set-default CFPATCH_MONO_FONT "${pkgs.ipafont}/share/fonts/truetype/ipag.ttf" \
+              ${pkgs.lib.optionalString isLinux ''--prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath linuxDeps}"''}
+          '';
 
           meta = with pkgs.lib; {
-            description = "CurseForge modpack patcher CLI (lwjgl3ify & GitHub mods)";
+            description = "CurseForge modpack patcher CLI & Fyne GUI (lwjgl3ify & GitHub mods)";
             homepage = "https://github.com/erialsan/Modpack-patcher";
             mainProgram = "cfpatch";
             platforms = platforms.unix;
@@ -45,10 +95,24 @@
         cfpatch = mkCfpatch final;
       };
 
-      devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShell {
-          packages = [ pkgs.go ];
-        };
-      });
+      devShells = forAllSystems (
+        pkgs:
+        let
+          linuxDeps = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (fyneLinuxDeps pkgs);
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              pkgs.go
+              pkgs.pkg-config
+              pkgs.ipafont
+            ] ++ linuxDeps;
+
+            CGO_ENABLED = "1";
+            CFPATCH_FONT = "${pkgs.ipafont}/share/fonts/truetype/ipagp.ttf";
+            CFPATCH_MONO_FONT = "${pkgs.ipafont}/share/fonts/truetype/ipag.ttf";
+          };
+        }
+      );
     };
 }

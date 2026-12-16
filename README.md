@@ -1,11 +1,13 @@
 # cfpatch
 
-CurseForge Modpack パッチャー CLI ツール。
+CurseForge Modpack パッチャー CLI / GUI ツール（Fyne）。
 `lwjgl3ify-*-curse.zip` の自動取得・展開・`manifest.json` パッチ、GitHub URL からの CurseForge 外 Mod (`overrides/mods/`) 自動取得、ローカルオーバーレイ・Mod 除外・再 zip をまとめて行えます。
 
 ## ビルド
 
 ### Go
+
+GUI に Fyne (CGO) を使用しているため、Linux では OpenGL / X11 / Wayland 開発ライブラリが必要です（Nix 環境では `nix develop` で自動導入されます）。
 
 ```bash
 go build -o cfpatch ./cmd/cfpatch
@@ -17,13 +19,16 @@ go build -o cfpatch ./cmd/cfpatch
 # ビルド（./result/bin/cfpatch に出力、テストも自動実行）
 nix build
 
-# ビルドしてそのまま実行
+# GUI をそのまま起動
+nix run .
+
+# CLI のヘルプを表示
 nix run . -- --help
 
-# GitHub から直接実行
-nix run github:erialsan/Modpack-patcher -- --help
+# GitHub から直接起動
+nix run github:erialsan/Modpack-patcher
 
-# 開発用シェル（Go 環境入り）
+# 開発用シェル（Go + Fyne 依存ライブラリ + 日本語フォント入り）
 nix develop
 ```
 
@@ -93,6 +98,23 @@ nix profile install github:erialsan/Modpack-patcher
 ```
 
 ## 使い方
+
+### 0. GUI で操作する
+
+引数なし、または `gui` サブコマンドで日本語 Fyne GUI が起動します。
+
+```bash
+./cfpatch
+# または
+./cfpatch gui
+```
+
+GUI では以下の操作が可能です:
+- **パッチ適用**: 入出力 ZIP 選択、`lwjgl3ify`（タグ指定可）、Java / 推奨 RAM / メタデータ上書き、`--no-cache`、Dry-run プレビュー、実行ログ確認
+- **レシピ管理**: `cfpatch.json` の新規作成・読み込み・編集・保存・JSON プレビュー
+- **Mod・オーバーレイ**: GitHub Mod (`gitMods`)、ローカル Mod (`mods.add`)、オーバーレイ (`overlays`)、パッチ ZIP (`patchZips`)、GitHub Releases (`githubReleases`) の管理
+- **除外設定**: Override Mod パターン・CurseForge `projectID` / `fileID` の除外リスト管理
+- **インスペクト**: Modpack ZIP の中身を確認し、選択した Mod や `projectID` / `fileID` をワンクリックで除外リストへ追加
 
 ### 1. ワンライナーで `lwjgl3ify` + GitHub Mod を当てて再 zip
 
