@@ -33,13 +33,23 @@
           libxkbcommon
         ];
 
+      mkStdenv =
+        pkgs:
+        if pkgs.stdenv.hostPlatform.isLinux then
+          pkgs.stdenvAdapters.useMoldLinker pkgs.stdenv
+        else
+          pkgs.stdenv;
+
       mkCfpatch =
         pkgs:
         let
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
           linuxDeps = pkgs.lib.optionals isLinux (fyneLinuxDeps pkgs);
+          buildGoModule = pkgs.buildGoModule.override {
+            stdenv = mkStdenv pkgs;
+          };
         in
-        pkgs.buildGoModule {
+        buildGoModule {
           pname = "cfpatch";
           version = "0.2.0";
           src = pkgs.lib.cleanSource ./.;
@@ -99,9 +109,12 @@
         pkgs:
         let
           linuxDeps = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (fyneLinuxDeps pkgs);
+          mkShell = pkgs.mkShell.override {
+            stdenv = mkStdenv pkgs;
+          };
         in
         {
-          default = pkgs.mkShell {
+          default = mkShell {
             packages = [
               pkgs.go
               pkgs.pkg-config
