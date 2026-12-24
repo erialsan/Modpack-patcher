@@ -1,0 +1,200 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build Linux release binaries on Ubuntu 24.04 to maintain compatibility
+          # with distributions shipping older glibc versions.
+          - os: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - os: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            ext: .exe
+            archive: zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Linux Fyne dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            mold \
+            pkg-config \
+            libgl1-mesa-dev \
+            xorg-dev \
+            libwayland-dev \
+            libxkbcommon-dev
+          {
+            echo "CC=clang"
+            echo "CGO_LDFLAGS=-fuse-ld=mold"
+          } >> "$GITHUB_ENV"
+
+      - name: Setup MSYS2 MinGW GCC
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Expose MinGW GCC in PATH
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cygpath -w /ucrt64/bin >> "$GITHUB_PATH"
+
+      - name: Run tests
+        shell: bash
+        run: go test ./...
+
+      - name: Build binary
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          STAGE_NAME="cfpatch_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}"
+          STAGE_DIR="stage/${STAGE_NAME}"
+          mkdir -p "${STAGE_DIR}" dist
+
+          LDFLAGS="-s -w"
+
+          go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE_DIR}/cfpatch${{ matrix.ext }}" ./cmd/cfpatch
+          cp README.md "${STAGE_DIR}/"
+          if [ -f LICENSE ]; then
+            cp LICENSE "${STAGE_DIR}/"
+          fi
+
+      - name: Package tar.gz
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          STAGE_NAME="cfpatch_${GITHUB_REF_NAME}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          tar -C stage -czf "dist/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
+
+      - name: Package zip
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $stageName = "cfpatch_${env:GITHUB_REF_NAME}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          Compress-Archive -Path "stage/$stageName" -DestinationPath "dist/$stageName.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  nix-verify:
+    name: Nix Flake (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+    env:
+      CACHIX_CACHE_NAME: ${{ github.repository == 'erialsan/Modpack-patcher' && 'erialsan' || vars.CACHIX_CACHE_NAME }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          enable_kvm: false
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: cachix/cachix-action@v18
+        if: env.CACHIX_CACHE_NAME != ''
+        with:
+          name: ${{ env.CACHIX_CACHE_NAME }}
+          skipPush: true
+
+      - name: Check flake
+        run: nix flake check --no-write-lock-file --print-build-logs
+
+      - name: Build package
+        run: nix build --no-write-lock-file --print-build-logs .#cfpatch
+
+      - name: Push runtime closure to Cachix
+        if: env.CACHIX_CACHE_NAME != ''
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          : "${CACHIX_AUTH_TOKEN:?Set the CACHIX_AUTH_TOKEN Actions secret}"
+          cachix push "$CACHIX_CACHE_NAME" "$(readlink -f result)"
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      - build
+      - nix-verify
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          LC_ALL=C sha256sum cfpatch_* | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*

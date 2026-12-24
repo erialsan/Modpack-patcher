@@ -33,10 +33,10 @@
           libxkbcommon
         ];
 
-      mkStdenv =
+      fastStdenv =
         pkgs:
         if pkgs.stdenv.hostPlatform.isLinux then
-          pkgs.stdenvAdapters.useMoldLinker pkgs.stdenv
+          pkgs.stdenvAdapters.useMoldLinker pkgs.clangStdenv
         else
           pkgs.stdenv;
 
@@ -45,14 +45,21 @@
         let
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
           linuxDeps = pkgs.lib.optionals isLinux (fyneLinuxDeps pkgs);
-          buildGoModule = pkgs.buildGoModule.override {
-            stdenv = mkStdenv pkgs;
-          };
+          stdenv = fastStdenv pkgs;
+          buildGoModule = pkgs.buildGoModule.override { inherit stdenv; };
         in
         buildGoModule {
           pname = "cfpatch";
           version = "0.2.0";
-          src = pkgs.lib.cleanSource ./.;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./go.mod
+              ./go.sum
+              ./cmd
+              ./internal
+            ];
+          };
           vendorHash = "sha256-Y4JIMb0zwQEbf0HejtLJQwk1OtOJDHayg3DJ/d93P8s=";
 
           env.CGO_ENABLED = 1;
@@ -101,6 +108,14 @@
         }
       );
 
+      apps = forAllSystems (pkgs: {
+        default = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.cfpatch}/bin/cfpatch";
+          meta = self.packages.${pkgs.stdenv.hostPlatform.system}.cfpatch.meta;
+        };
+      });
+
       overlays.default = final: _prev: {
         cfpatch = mkCfpatch final;
       };
@@ -108,18 +123,21 @@
       devShells = forAllSystems (
         pkgs:
         let
+          stdenv = fastStdenv pkgs;
           linuxDeps = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (fyneLinuxDeps pkgs);
-          mkShell = pkgs.mkShell.override {
-            stdenv = mkStdenv pkgs;
-          };
         in
         {
-          default = mkShell {
-            packages = [
+          default = (pkgs.mkShell.override { inherit stdenv; }) {
+            nativeBuildInputs = [
               pkgs.go
+              pkgs.gopls
               pkgs.pkg-config
               pkgs.ipafont
-            ] ++ linuxDeps;
+            ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              pkgs.xvfb-run
+            ];
+
+            buildInputs = linuxDeps;
 
             CGO_ENABLED = "1";
             CFPATCH_FONT = "${pkgs.ipafont}/share/fonts/truetype/ipagp.ttf";

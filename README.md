@@ -97,6 +97,37 @@ nix profile install .
 nix profile install github:erialsan/Modpack-patcher
 ```
 
+### Cachix バイナリキャッシュの利用（任意・推奨）
+
+[Cachix の公開キャッシュ (`erialsan`)](https://app.cachix.org/cache/erialsan) を設定すると、`x86_64-linux` / `aarch64-linux` 向けのビルド済みバイナリをそのまま取得できます。`cachix use erialsan` を実行するか、NixOS の設定に次を追加してください。
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://erialsan.cachix.org" ];
+  extra-trusted-public-keys = [
+    "erialsan.cachix.org-1:TCJo1GXMp1biAoY2SaghfNK7W4kXGvymlJmJ4cIPNG4="
+  ];
+};
+```
+
+> キャッシュを利用するには、この input の `nixpkgs` を `follows` で上書きしないでください（評価結果のハッシュが変わりキャッシュミスします）。
+
+## GitHub Releases（Linux / macOS / Windows）
+
+[GitHub Releases](https://github.com/erialsan/Modpack-patcher/releases) から対象プラットフォーム向けのアーカイブをダウンロードして展開してください。
+
+| プラットフォーム | アーカイブ | 備考 |
+| --- | --- | --- |
+| Linux (`x86_64` / `arm64`) | `cfpatch_<tag>_linux_<arch>.tar.gz` | 古い glibc 環境との互換性のため Ubuntu 24.04 でビルド（`clang` + `mold`） |
+| macOS (`arm64` / `amd64`) | `cfpatch_<tag>_darwin_<arch>.tar.gz` | Apple Silicon / Intel 対応 |
+| Windows (`amd64`) | `cfpatch_<tag>_windows_amd64.zip` | CLI / GUI 両対応バイナリ |
+
+チェックサム検証例 (Linux / macOS):
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
 ## 使い方
 
 ### 0. GUI で操作する
@@ -198,3 +229,29 @@ GUI では以下の操作が可能です:
 | `--ram <int>` | `manifest.json` の `minecraft.recommendedRam` を設定 |
 | `--dry-run` | zip を書き出さずに変更内容のみ表示 |
 | `--no-cache` | GitHub ダウンロードキャッシュを無視して再取得 |
+
+## CI / リリース / Cachix 設定
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))**:
+  - `main` への push・Pull Request 時に、Ubuntu 26.04（`clang` + `mold`）/ macOS / Windows で `go vet`・`go test`・`go build` を実行します。
+  - Ubuntu 26.04 (`x86_64-linux`) / Ubuntu 26.04 ARM (`aarch64-linux`) で `nix flake check`・`nix build` を実行し、既定ブランチのビルド成功時にランタイムクロージャを Cachix (`erialsan`) へ push します（PR ではキャッシュ読み取りのみ行い push しません）。
+- **リリース ([`.github/workflows/release.yml`](.github/workflows/release.yml))**:
+  - `v*` タグ（例: `v0.2.0`）を push すると自動実行されます。
+  - Linux バイナリ (`amd64` / `arm64`) は glibc 互換性確保のため **Ubuntu 24.04** で `clang` + `mold` を用いてビルドします。
+  - macOS (`arm64` / `amd64`)・Windows (`amd64`) バイナリも合わせてビルドし、`SHA256SUMS.txt` とともに GitHub Release を自動作成します。
+  - Ubuntu 26.04 (`x86_64-linux` / `aarch64-linux`) 上で Nix Flake のビルド検証および Cachix への push も合わせて実行します。
+
+### GitHub Actions シークレット設定
+
+`erialsan/Modpack-patcher` の Cachix 配信先は `erialsan` です。GitHub リポジトリの **Settings → Secrets and variables → Actions** で、Cachix の書き込み用トークンをシークレット `CACHIX_AUTH_TOKEN` に登録してください。
+
+フォークでは `CACHIX_CACHE_NAME` 変数が未設定ならキャッシュ操作をスキップしてビルドのみ実行します。独自キャッシュへ配信する場合は、リポジトリ変数 `CACHIX_CACHE_NAME` とシークレット `CACHIX_AUTH_TOKEN` を設定してください。
+
+### リリース手順
+
+1. 必要に応じて `flake.nix` の `version`（および依存変更時は `vendorHash`）を更新してコミット
+2. タグを作成して push:
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
